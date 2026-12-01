@@ -2030,7 +2030,7 @@ async function downloadExcel(){
     const wonCats = WINNER_ORDER.filter(k=>k!=='zone'&&w[k]===name).map(k=>WINNER_LABELS[k]);
     return {name, zone:p.zone||'', avatar:p.avatar||'', correct:res.correctCount,
       wrong:res.cellState.filter(s=>s==='red').length, netScore:res.netScore, validLines, invalidLines,
-      fullHouse:res.fullHouse?'Yes':'No', boxTotal:res.boxTotal, ...Object.fromEntries(res.rounds.map((o,i)=>['r'+(i+1),o.score])),
+      fullHouse:res.fullHouse?'Yes':'No', boxTotal:res.boxTotal, streakTotal:res.streakTotal, ...Object.fromEntries(res.rounds.map((o,i)=>['r'+(i+1),o.score])),
       lineWinner: wonCats.length?wonCats.join(', '):'—',
       winTime: wonCats.length?WINNER_ORDER.filter(k=>w[k]===name&&!/^top/.test(k)&&k!=='zone').map(k=>WINNER_LABELS[k]+': '+fmtDur(w[k+'_ms'])).join(' | '):'—'};
   }).sort((a,b)=>b.netScore-a.netScore || b.correct-a.correct);
@@ -2041,7 +2041,7 @@ async function downloadExcel(){
   ws.columns=[
     {header:'Rank',key:'rank',width:7},{header:'Player',key:'name',width:20},{header:'Zone',key:'zone',width:16},
     {header:'Avatar',key:'avatar',width:8},{header:'Correct',key:'correct',width:10},{header:'Wrong',key:'wrong',width:10},
-    {header:'Box Points',key:'boxTotal',width:11},{header:'Final Score',key:'netScore',width:11},{header:'R1',key:'r1',width:6},{header:'R2',key:'r2',width:6},{header:'R3',key:'r3',width:6},{header:'R4',key:'r4',width:6},{header:'R5',key:'r5',width:6},{header:'R6',key:'r6',width:6},{header:'R7',key:'r7',width:6},
+    {header:'Box Points',key:'boxTotal',width:11},{header:'Streak Points',key:'streakTotal',width:12},{header:'Final Score',key:'netScore',width:11},{header:'R1',key:'r1',width:6},{header:'R2',key:'r2',width:6},{header:'R3',key:'r3',width:6},{header:'R4',key:'r4',width:6},{header:'R5',key:'r5',width:6},{header:'R6',key:'r6',width:6},{header:'R7',key:'r7',width:6},
     {header:'Valid Lines',key:'validLines',width:12},{header:'Invalid Lines',key:'invalidLines',width:13},
     {header:'Full House',key:'fullHouse',width:12},
     {header:'Line Winner',key:'lineWinner',width:22},
@@ -2139,19 +2139,21 @@ function playerResults(r,pname){
   const rounds=roundBreakdown(r,p);
   const netScore=rounds.reduce((a,o)=>a+o.score,0);   // FINAL SCORE = correct x2 - wrong x1 + Mystery Box
   const boxTotal=rounds.reduce((a,o)=>a+o.box,0);
+  const streakTotal=rounds.reduce((a,o)=>a+(o.streak||0),0), streakUsed=!!(p.ll&&p.ll.streak!=null);
   const fullHouse=cellState.every(s=>s==='green');
-  return {cellState,correctRows,correctCount,wrongCount,netScore,boxTotal,rounds,fullHouse};
+  return {cellState,correctRows,correctCount,wrongCount,netScore,boxTotal,streakTotal,streakUsed,rounds,fullHouse};
 }
 function roundBreakdown(r,p){
   const cfg=r.cfg||{}, n=cfg.rounds||7, per=cfg.perRound||5, cp=cfg.correctPts||2, wp=cfg.wrongPts||1;
-  const rd=Array.from({length:n},()=>({correct:0,wrong:0,box:0,bonus:0,saved:0,score:0}));
+  const rd=Array.from({length:n},()=>({correct:0,wrong:0,box:0,bonus:0,streak:0,saved:0,score:0}));
   Object.entries(p.marks).forEach(([ci,qi])=>{ const ri=Math.floor(qi/per); if(!rd[ri]) return; const ok=!!(r.questions[qi]&&r.questions[qi].a===p.card[+ci]); if(ok) rd[ri].correct++; else rd[ri].wrong++;
     /* same rules as server.js: 🚀 Booster = correct counts double, wrong costs nothing; */
     if(p.boost&&p.boost[qi]) rd[ri].bonus+=ok?cp:wp;
   });
   /* 🔥 Bonus Streak — same as server.js: start Q + next 2 asked; all correct +10, else -5; unfinished = 0 */
-  { const sq=p.ll&&p.ll.streak; if(sq!=null){ const seq=r.usedIdx||[], pos=seq.indexOf(sq);
-    if(pos>=0&&pos+3<=seq.length){ const okAll=seq.slice(pos,pos+3).every(function(qi){ const ci=Object.keys(p.marks).find(function(k){return p.marks[k]===qi}); return ci!==undefined&&r.questions[qi]&&r.questions[qi].a===p.card[+ci]; }); const ri=Math.floor(sq/per); if(rd[ri]) rd[ri].bonus+=okAll?10:-5; } } }
+  { const sq=p.ll&&p.ll.streak; if(sq!=null){ const seq=r.usedIdx||[], pos=seq.indexOf(sq), w=[];
+    if(pos>=0){ for(let i=pos;i<seq.length&&w.length<3;i++){ const q=r.questions[seq[i]]; if(q&&p.card.indexOf(q.a)>=0) w.push(seq[i]); } }
+    if(w.length===3){ const okAll=w.every(function(qi){ const ci=Object.keys(p.marks).find(function(k){return p.marks[k]===qi}); return ci!==undefined&&r.questions[qi].a===p.card[+ci]; }); const ri=Math.floor(sq/per); if(rd[ri]){ const sp=okAll?10:-5; rd[ri].bonus+=sp; rd[ri].streak=sp; } } } }
   rd.forEach((o,ri)=>{ const pick=(p.boxPick||[])[ri]; const v=(pick!=null&&p.boxVals&&p.boxVals[ri])?p.boxVals[ri][pick]:0; o.box=v*((ri===n-1)?(cfg.lastMult||1):1); o.score=o.correct*cp-o.wrong*wp+o.bonus+o.box; });
   return rd;
 }
@@ -2301,9 +2303,9 @@ function render(){
     body+=zoneTableHTML(r,n=>playerResults(r,n));
     const RN=(r.cfg&&r.cfg.rounds)||7;
     body+=`<div class="card overflow"><h2>Player Results (Round wise Score)</h2><div class="muted">Final Score = સાચા ×2 − ખોટા ×1 + Mystery Box (છેલ્લા Round ના Box ×2)</div><table class="stbl">
-    <tr><th align="left">Player</th><th>✅</th><th>❌</th>${Array.from({length:RN},(_,i)=>`<th>R${i+1}</th>`).join('')}<th>🎁 Box</th><th>Final</th><th>Lines</th><th>Full</th></tr>
+    <tr><th align="left">Player</th><th>✅</th><th>❌</th>${Array.from({length:RN},(_,i)=>`<th>R${i+1}</th>`).join('')}<th>🎁 Box</th><th>🔥 Streak</th><th>Final</th><th>Lines</th><th>Full</th></tr>
     ${Object.keys(r.players).map(n=>({n,res:playerResults(r,n)})).sort((a,b)=>b.res.netScore-a.res.netScore||b.res.correctCount-a.res.correctCount||a.res.wrongCount-b.res.wrongCount).map(({n,res})=>{
-    return `<tr><td>${esc(n)}</td><td align="center">${res.correctCount}</td><td align="center">${res.wrongCount}</td>${res.rounds.map(o=>`<td align="center">${o.score}</td>`).join('')}<td align="center">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</td><td align="center" style="color:${res.netScore<0?'#dc2626':'#16a34a'};font-weight:800">${res.netScore}</td><td align="center">${res.correctRows}</td><td align="center">${res.fullHouse?'✔':'—'}</td></tr>`;}).join('')}
+    return `<tr><td>${esc(n)}</td><td align="center">${res.correctCount}</td><td align="center">${res.wrongCount}</td>${res.rounds.map(o=>`<td align="center">${o.score}</td>`).join('')}<td align="center">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</td><td align="center">${res.streakUsed?(res.streakTotal>0?'+'+res.streakTotal:res.streakTotal):'—'}</td><td align="center" style="color:${res.netScore<0?'#dc2626':'#16a34a'};font-weight:800">${res.netScore}</td><td align="center">${res.correctRows}</td><td align="center">${res.fullHouse?'✔':'—'}</td></tr>`;}).join('')}
     </table></div>`;
   }
   el.innerHTML=body;

@@ -149,8 +149,9 @@ function playerResults(room, pname){
   const rounds = roundBreakdown(room, p);
   const netScore = rounds.reduce((a,o)=>a+o.score,0); // FINAL SCORE = correct x2 - wrong x1 + Mystery Box points
   const boxTotal = rounds.reduce((a,o)=>a+o.box,0);
+  const streakTotal = rounds.reduce((a,o)=>a+(o.streak||0),0), streakUsed = !!(p.ll && p.ll.streak!=null);
   const fullHouse = cellState.every(s=>s==='green');
-  return { cellState, correctRows, correctCount, wrongCount, netScore, boxTotal, rounds, fullHouse };
+  return { cellState, correctRows, correctCount, wrongCount, netScore, boxTotal, streakTotal, streakUsed, rounds, fullHouse };
 }
 // Round wise marks: a click is judged by the round of the question it was made for.
 function hintOf(a){
@@ -160,18 +161,20 @@ function hintOf(a){
   return 'પહેલો અક્ષર: «'+(g[0]||'?')+'»'+(w>1?' · '+w+' શબ્દ':'');
 }
 const STREAK_LEN=3, STREAK_WIN=10, STREAK_LOSE=-5;
+// Bonus Streak window = the start question + the next asked questions WHOSE ANSWER IS ON THE PLAYER'S CARD (questions not on his card are skipped), 3 in total.
+function stkWindow(room,p){ const sq=p.ll&&p.ll.streak; if(sq==null) return null; const seq=room.usedIdx||[], pos=seq.indexOf(sq); if(pos<0) return null;
+  const w=[]; for(let i=pos;i<seq.length&&w.length<STREAK_LEN;i++){ const q=room.questions[seq[i]]; if(q && p.card.includes(q.a)) w.push(seq[i]); } return w; }
 function roundBreakdown(room, p){
   const P = CFG.perRound, n = CFG.rounds;
-  const rd = Array.from({length:n}, ()=>({correct:0,wrong:0,box:0,bonus:0,score:0}));
+  const rd = Array.from({length:n}, ()=>({correct:0,wrong:0,box:0,bonus:0,streak:0,score:0}));
   Object.entries(p.marks).forEach(([ci,qi])=>{
     const ri = Math.floor(qi/P); if(!rd[ri]) return;
     const _ok = !!(room.questions[qi] && room.questions[qi].a === p.card[+ci]); if (_ok) rd[ri].correct++; else rd[ri].wrong++;
     // 🚀 Comeback Booster question: a correct answer counts DOUBLE, a wrong answer costs nothing
     if (p.boost && p.boost[qi]) rd[ri].bonus += _ok ? CFG.correctPts : CFG.wrongPts;
   });
-  { const sq=p.ll&&p.ll.streak; if (sq!=null){ const seq=room.usedIdx||[], pos=seq.indexOf(sq);
-      if (pos>=0 && pos+STREAK_LEN<=seq.length){ const okAll=seq.slice(pos,pos+STREAK_LEN).every(qi=>{ const ci=Object.keys(p.marks).find(k=>p.marks[k]===qi); return ci!==undefined && room.questions[qi] && room.questions[qi].a===p.card[+ci]; });
-        const ri=Math.floor(sq/P); if(rd[ri]) rd[ri].bonus += okAll?STREAK_WIN:STREAK_LOSE; } } }
+  { const w=stkWindow(room,p); if (w && w.length===STREAK_LEN){ const okAll=w.every(qi=>{ const ci=Object.keys(p.marks).find(k=>p.marks[k]===qi); return ci!==undefined && room.questions[qi].a===p.card[+ci]; });
+      const ri=Math.floor(p.ll.streak/P); if(rd[ri]){ const sp=okAll?STREAK_WIN:STREAK_LOSE; rd[ri].bonus+=sp; rd[ri].streak=sp; } } }
   rd.forEach((o,ri)=>{
     const pick = (p.boxPick||[])[ri];
     const v = (pick!=null && p.boxVals && p.boxVals[ri]) ? p.boxVals[ri][pick] : 0;
@@ -222,6 +225,7 @@ function pubPlayer(room,p){
   const claims = {};
   for (const [k,c] of Object.entries(p.claims||{})) claims[k] = {ts:(c.shownTs||c.ts), marks:c.marks};
   const pp = {...p, claims, boxVals: undefined};   // only the box a player has PICKED is revealed to him (boxRes); other boxes stay secret
+  { const w=stkWindow(room,p); if(w){ const live=(room.status==='question'||room.status==='locked')&&room.curIdx!=null; pp.stkDone=w.filter(q=>!(live&&q===room.curIdx&&q!==p.ll.streak)).length; } }   // progress only (never says whether the CURRENT question is on the card)
   pp.boxRes = (p.boxPick||[]).map((pk,i)=> pk==null?null:(p.boxVals[i][pk]*(i===CFG.rounds-1?RC(room).lastRoundMult:1)));
   return pp;
 }
@@ -731,7 +735,7 @@ io.on('connection', (socket) => {
     g.p.ll.fifty={qi:g.r.curIdx, cells:[ci,other].sort((a,b)=>a-b), t:'➗ 50-50: આ 2 ખાનામાંથી એકમાં જવાબ છે'}; touch(socket,code,name); cb&&cb({ok:true});
   });
   // 🔥 Bonus Streak (same rule as The Epilogue): once per game. It covers the question it is started on + the next 2 asked questions.
-  // All 3 answers correct => +10, any wrong / empty => -5. Not finished (fewer than 3 asked) => no points. Needs the answer of the current question on the player's card.
+  // All 3 answers correct => +10, any wrong / empty => -5. Questions whose answer is NOT on the player's card are skipped (don't count). Not finished => no points. Needs the answer of the current question on the player's card.
   socket.on('player:streak', ({code,name}, cb) => {
     seen(code,name); const g=llGet(code,name); if(!g) return;
     if (g.p.ll.streak!=null) return; const q=g.r.questions[g.r.curIdx]; if(!q) return;

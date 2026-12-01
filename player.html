@@ -338,27 +338,29 @@ function playerResults(pname){
   const rounds=roundBreakdown(r,p);
   const netScore=rounds.reduce((a,o)=>a+o.score,0);   // FINAL SCORE = correct x2 - wrong x1 + Mystery Box
   const boxTotal=rounds.reduce((a,o)=>a+o.box,0);
+  const streakTotal=rounds.reduce((a,o)=>a+(o.streak||0),0), streakUsed=!!(p.ll&&p.ll.streak!=null);
   const fullHouse=cellState.every(s=>s==='green');
-  return {cellState,correctRows,correctCount,wrongCount,netScore,boxTotal,rounds,fullHouse};
+  return {cellState,correctRows,correctCount,wrongCount,netScore,boxTotal,streakTotal,streakUsed,rounds,fullHouse};
 }
 function roundBreakdown(r,p){
   const cfg=r.cfg||{}, n=cfg.rounds||7, per=cfg.perRound||5, cp=cfg.correctPts||2, wp=cfg.wrongPts||1;
-  const rd=Array.from({length:n},()=>({correct:0,wrong:0,box:0,bonus:0,saved:0,score:0}));
+  const rd=Array.from({length:n},()=>({correct:0,wrong:0,box:0,bonus:0,streak:0,saved:0,score:0}));
   Object.entries(p.marks).forEach(([ci,qi])=>{ const ri=Math.floor(qi/per); if(!rd[ri]) return; const ok=!!(r.questions[qi]&&r.questions[qi].a===p.card[+ci]); if(ok) rd[ri].correct++; else rd[ri].wrong++;
     /* same rules as server.js: 🚀 Booster = correct counts double, wrong costs nothing; */
     if(p.boost&&p.boost[qi]) rd[ri].bonus+=ok?cp:wp;
   });
   /* 🔥 Bonus Streak — same as server.js: start Q + next 2 asked; all correct +10, else -5; unfinished = 0 */
-  { const sq=p.ll&&p.ll.streak; if(sq!=null){ const seq=r.usedIdx||[], pos=seq.indexOf(sq);
-    if(pos>=0&&pos+3<=seq.length){ const okAll=seq.slice(pos,pos+3).every(function(qi){ const ci=Object.keys(p.marks).find(function(k){return p.marks[k]===qi}); return ci!==undefined&&r.questions[qi]&&r.questions[qi].a===p.card[+ci]; }); const ri=Math.floor(sq/per); if(rd[ri]) rd[ri].bonus+=okAll?10:-5; } } }
+  { const sq=p.ll&&p.ll.streak; if(sq!=null){ const seq=r.usedIdx||[], pos=seq.indexOf(sq), w=[];
+    if(pos>=0){ for(let i=pos;i<seq.length&&w.length<3;i++){ const q=r.questions[seq[i]]; if(q&&p.card.indexOf(q.a)>=0) w.push(seq[i]); } }
+    if(w.length===3){ const okAll=w.every(function(qi){ const ci=Object.keys(p.marks).find(function(k){return p.marks[k]===qi}); return ci!==undefined&&r.questions[qi].a===p.card[+ci]; }); const ri=Math.floor(sq/per); if(rd[ri]){ const sp=okAll?10:-5; rd[ri].bonus+=sp; rd[ri].streak=sp; } } } }
   rd.forEach((o,ri)=>{ const pick=(p.boxPick||[])[ri]; const v=(pick!=null&&p.boxVals&&p.boxVals[ri])?p.boxVals[ri][pick]:0; o.box=v*((ri===n-1)?(cfg.lastMult||1):1); o.score=o.correct*cp-o.wrong*wp+o.bonus+o.box; });
   return rd;
 }
 function roundTableHTML(res,cfg,cls){
   const names=(cfg&&cfg.roundNames)||[];
-  return `<table class="${cls||'stbl'}"><tr><th>Round</th><th>✅ સાચા</th><th>❌ ખોટા</th><th>🎁 Box</th><th>Score</th></tr>
-  ${res.rounds.map((o,i)=>`<tr><td>${i+1}${names[i]?' · '+esc(names[i]):''}${i===res.rounds.length-1&&cfg&&cfg.lastMult>1?' (×'+cfg.lastMult+' Box)':''}</td><td align="center">${o.correct}</td><td align="center">${o.wrong}</td><td align="center">${o.box>0?'+'+o.box:o.box}</td><td align="center"><b>${o.score}</b></td></tr>`).join('')}
-  <tr style="font-weight:800;background:rgba(109,40,217,.12)"><td>કુલ</td><td align="center">${res.correctCount}</td><td align="center">${res.wrongCount}</td><td align="center">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</td><td align="center">${res.netScore}</td></tr></table>`;
+  return `<table class="${cls||'stbl'}"><tr><th>Round</th><th>✅ સાચા</th><th>❌ ખોટા</th><th>🎁 Box</th>${res.streakUsed?'<th>🔥 Streak</th>':''}<th>Score</th></tr>
+  ${res.rounds.map((o,i)=>`<tr><td>${i+1}${names[i]?' · '+esc(names[i]):''}${i===res.rounds.length-1&&cfg&&cfg.lastMult>1?' (×'+cfg.lastMult+' Box)':''}</td><td align="center">${o.correct}</td><td align="center">${o.wrong}</td><td align="center">${o.box>0?'+'+o.box:o.box}</td>${res.streakUsed?'<td align="center">'+(o.streak?(o.streak>0?'+'+o.streak:o.streak):'—')+'</td>':''}<td align="center"><b>${o.score}</b></td></tr>`).join('')}
+  <tr style="font-weight:800;background:rgba(109,40,217,.12)"><td>કુલ</td><td align="center">${res.correctCount}</td><td align="center">${res.wrongCount}</td><td align="center">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</td>${res.streakUsed?'<td align="center">'+(res.streakTotal>0?'+'+res.streakTotal:res.streakTotal)+'</td>':''}<td align="center">${res.netScore}</td></tr></table>`;
 }
 function zoneStats(r, resFn){
   if(r.zoneS) return r.zoneS;
@@ -515,7 +517,7 @@ function reportHtmlMine(){
   const rows=r.usedIdx.slice().sort((a,b)=>a-b).map(qi=>{ const ci=revMap[qi]; const given=ci!==undefined?p.card[ci]:'—'; const ok=ci!==undefined&&r.questions[qi].a===given; const none=ci===undefined;
     return `<tr class="${none?'n':(ok?'g':'b')}"><td>${qi+1}</td><td>${esc(r.questions[qi].q)}</td><td>${esc(given)}</td><td>${ok||none?'—':esc(r.questions[qi].a)}</td><td class="ic">${none?'—':(ok?'✅':'❌')}</td></tr>`; }).join('');
   const names=cfg.roundNames||[];
-  const rr=res.rounds.map((o,i)=>`<tr><td>${i+1}${names[i]?' · '+esc(names[i]):''}${i===res.rounds.length-1&&cfg.lastMult>1?' (×'+cfg.lastMult+' Box)':''}</td><td class="c">${o.correct}</td><td class="c">${o.wrong}</td><td class="c">${o.box>0?'+'+o.box:o.box}</td><td class="c"><b>${o.score}</b></td></tr>`).join('');
+  const rr=res.rounds.map((o,i)=>`<tr><td>${i+1}${names[i]?' · '+esc(names[i]):''}${i===res.rounds.length-1&&cfg.lastMult>1?' (×'+cfg.lastMult+' Box)':''}</td><td class="c">${o.correct}</td><td class="c">${o.wrong}</td><td class="c">${o.box>0?'+'+o.box:o.box}</td>${res.streakUsed?'<td class="c">'+(o.streak?(o.streak>0?'+'+o.streak:o.streak):'—')+'</td>':''}<td class="c"><b>${o.score}</b></td></tr>`).join('');
   const cells5=Array.from({length:25},(_,i)=>{ const qi=p.marks[i]; const st=qi===undefined?'':(p.card[i]===r.questions[qi].a?'green':'red'); return `<div class="c5 ${st}">${qi!==undefined?'<i class="qb">Q'+(qi+1)+'</i>':''}${esc(p.card[i])}</div>`; }).join('');
   const html=`<!doctype html><html lang="gu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(nm)} – Report | જ્ઞાન શોધ</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Gujarati:wght@400;600;800&display=swap" rel="stylesheet">
@@ -531,10 +533,10 @@ tr.g td:nth-child(3){color:#15803d;font-weight:600}tr.b td:nth-child(3){color:#b
 .ft{text-align:center;color:#475569;font-size:.8rem;margin-top:14px}.pr{display:block;margin:14px auto 0;padding:10px 20px;border:0;border-radius:12px;background:#2E1065;color:#fff;font:inherit;font-weight:700;cursor:pointer}
 .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:12px 0}.c5{aspect-ratio:1;display:flex;align-items:center;justify-content:center;text-align:center;font-size:.72rem;font-weight:600;padding:3px;border-radius:8px;background:#e5e7eb}.c5{position:relative}.c5 .qb{position:absolute;top:1px;left:3px;font-size:.6rem;font-weight:800;font-style:normal;background:rgba(0,0,0,.5);color:#fff;border-radius:6px;padding:0 4px}.c5.green{background:#16a34a;color:#fff}.c5.red{background:#dc2626;color:#fff}@media print{body{background:#fff;padding:0}.pr{display:none}.wrap{box-shadow:none}}</style></head><body><div class="wrap">
 <h1>જ્ઞાન શોધ</h1><div class="sub" style="letter-spacing:.35em;font-weight:800;color:#6D28D9">THE BEGINNING</div><div class="sub">મારો Report Card</div><div class="av">${esc(p.avatar||'🦁')}</div><div class="nm">${esc(nm)}</div>${p.zone?`<div class="zn">Zone: ${esc(p.zone)}</div>`:''}
-<div class="st"><div><b style="color:${res.netScore<0?'#dc2626':'#2E1065'}">${res.netScore}</b><span>🎯 Final Score</span></div><div><b style="color:#15803d">${res.correctCount}</b><span>✅ સાચા</span></div><div><b style="color:#dc2626">${res.wrongCount}</b><span>❌ ખોટા</span></div><div><b style="color:#6D28D9">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</b><span>🎁 Box Points</span></div></div>
+<div class="st"><div><b style="color:${res.netScore<0?'#dc2626':'#2E1065'}">${res.netScore}</b><span>🎯 Final Score</span></div><div><b style="color:#15803d">${res.correctCount}</b><span>✅ સાચા</span></div><div><b style="color:#dc2626">${res.wrongCount}</b><span>❌ ખોટા</span></div><div><b style="color:#6D28D9">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</b><span>🎁 Box Points</span></div>${res.streakUsed?'<div><b style="color:'+(res.streakTotal<0?'#dc2626':'#ea580c')+'">'+(res.streakTotal>0?'+'+res.streakTotal:res.streakTotal)+'</b><span>🔥 Streak</span></div>':''}</div>
 <h3>🎴 મારું 5×5 Card</h3><div class="grid">${cells5}</div>
 <h3>📊 Round wise Marks</h3>
-<table><tr><th>Round</th><th class="c">✅ સાચા</th><th class="c">❌ ખોટા</th><th class="c">🎁 Box</th><th class="c">Score</th></tr>${rr}<tr class="tot"><td>કુલ</td><td class="c">${res.correctCount}</td><td class="c">${res.wrongCount}</td><td class="c">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</td><td class="c">${res.netScore}</td></tr></table>
+<table><tr><th>Round</th><th class="c">✅ સાચા</th><th class="c">❌ ખોટા</th><th class="c">🎁 Box</th>${res.streakUsed?'<th class="c">🔥 Streak</th>':''}<th class="c">Score</th></tr>${rr}<tr class="tot"><td>કુલ</td><td class="c">${res.correctCount}</td><td class="c">${res.wrongCount}</td><td class="c">${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</td>${res.streakUsed?'<td class="c">'+(res.streakTotal>0?'+'+res.streakTotal:res.streakTotal)+'</td>':''}<td class="c">${res.netScore}</td></tr></table>
 <h3>📝 Question wise</h3>
 <table><tr><th>#</th><th>Question</th><th>તમારો જવાબ</th><th>સાચો જવાબ</th><th></th></tr>${rows}</table>
 <div class="ft">Final Score = સાચા ×${cfg.correctPts||2} − ખોટા ×${cfg.wrongPts||1} + Mystery Box · Room ${esc(r.code)}</div><button class="pr" onclick="window.print()">🖨 Print / PDF</button></div></body></html>`;
@@ -950,7 +952,7 @@ function render0(){
     <div style="text-align:center;margin:8px 0 12px;padding:14px;border-radius:16px;background:${res.netScore<0?'#fee2e2':'#dcfce7'}">
       <div style="font-size:.95rem;font-weight:700;color:#444">🎯 Final Score</div>
       <div style="font-size:4.2rem;line-height:1.1;font-weight:900;color:${res.netScore<0?'#dc2626':'#16a34a'}">${res.netScore}</div>
-      <div class="muted" style="color:#444">${res.correctCount} સાચા ×${cf.correctPts||2} − ${res.wrongCount} ખોટા ×${cf.wrongPts||1} + 🎁 Box ${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}</div>
+      <div class="muted" style="color:#444">${res.correctCount} સાચા ×${cf.correctPts||2} − ${res.wrongCount} ખોટા ×${cf.wrongPts||1} + 🎁 Box ${res.boxTotal>0?'+'+res.boxTotal:res.boxTotal}${res.streakUsed?' + 🔥 Streak '+(res.streakTotal>0?'+'+res.streakTotal:res.streakTotal):''}</div>
       <button class="btn" style="margin-top:10px" onclick="reportHtmlMine()">⬇ મારો Report Download કરો</button></div>
     <h2>📊 Round wise Marks</h2>${roundTableHTML(res,cf)}
     <h2 style="margin-top:16px">📝 Question wise</h2>
@@ -1349,8 +1351,8 @@ function llFifty(){ llGo('player:fifty'); }
 function llStreak(){ llGo('player:streak'); }
 function llHint(){ llGo('player:hint'); }
 function llRetry(){ llGo('player:retry'); }
-function llStkInfo(r,L){ if(L.streak==null) return ''; var seq=r.usedIdx||[], pos=seq.indexOf(L.streak); if(pos<0) return ''; var done=Math.min(3,seq.length-pos); if(seq.length-pos>3) return '';
-  return '<div class="llhint">🔥 Bonus Streak ચાલુ ('+done+'/3 પ્રશ્ન)<br><small style="font-weight:600">આ + આગળના 2 પ્રશ્નના જવાબ બધા સાચા તો +10, એક પણ ખોટો/ખાલી તો −5</small></div>'; }
+function llStkInfo(r,L,p){ if(L.streak==null||p.stkDone==null||p.stkDone>=3) return ''; var done=p.stkDone;
+  return '<div class="llhint">🔥 Bonus Streak ચાલુ ('+done+'/3 પ્રશ્ન પૂરા)<br><small style="font-weight:600">આ + આગળના 2 પ્રશ્ન (જેનો જવાબ તમારા Card માં હોય તે જ ગણાય) બધા સાચા તો +10, એક પણ ખોટો/ખાલી તો −5</small></div>'; }
 function llRowHTML(r,p){ if(r.llOff) return ''; var L=llState(p), q=r.curIdx, marked=Object.values(p.marks).indexOf(q)>=0;
   var rUsed=L.retry!=null, hUsed=!!L.hint, fUsed=!!L.fifty, sUsed=L.streak!=null, sLow=(r.questions.length-(r.usedIdx||[]).length)<2;
   return '<div class="llrow">'+
@@ -1359,7 +1361,7 @@ function llRowHTML(r,p){ if(r.llOff) return ''; var L=llState(p), q=r.curIdx, ma
    '<button class="llb'+(fUsed?' on':'')+'" '+(fUsed?'disabled ':'')+'onclick="llFifty()">➗ 50-50<small>'+(fUsed?'વપરાયું':'2 ખાનામાં જવાબ')+'</small></button>'+
    '<button class="llb'+(sUsed?' on':'')+'" '+((sUsed||sLow)?'disabled ':'')+'onclick="llStreak()">🔥 Bonus Streak<small>'+(sUsed?'વપરાયું':(sLow?'પ્રશ્નો ઓછા':'+10 / −5'))+'</small></button></div>'+
    ((L.hint&&L.hint.qi===q)?'<div class="llhint">💡 '+esc(L.hint.t)+'</div>':'')+
-   ((L.fifty&&L.fifty.qi===q)?'<div class="llhint">'+esc(L.fifty.t)+'</div>':'')+llStkInfo(r,L); }
+   ((L.fifty&&L.fifty.qi===q)?'<div class="llhint">'+esc(L.fifty.t)+'</div>':'')+llStkInfo(r,L,p); }
 function llStatusHTML(r,p){ if(r.llOff) return ''; var L=llState(p);
   return '<div class="llst">🎒 Life Lines: 🔁 '+(L.retry!=null?'વપરાયું':'બાકી')+' · 💡 '+(L.hint?'વપરાયું':'બાકી')+' · ➗ '+(L.fifty?'વપરાયું':'બાકી')+' · 🔥 '+(L.streak!=null?'વપરાયું':'બાકી')+'</div>'; }
 </script>
