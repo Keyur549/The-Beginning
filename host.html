@@ -2149,6 +2149,9 @@ function roundBreakdown(r,p){
     /* same rules as server.js: 🚀 Booster = correct counts double, wrong costs nothing; */
     if(p.boost&&p.boost[qi]) rd[ri].bonus+=ok?cp:wp;
   });
+  /* 🔥 Bonus Streak — same as server.js: start Q + next 2 asked; all correct +10, else -5; unfinished = 0 */
+  { const sq=p.ll&&p.ll.streak; if(sq!=null){ const seq=r.usedIdx||[], pos=seq.indexOf(sq);
+    if(pos>=0&&pos+3<=seq.length){ const okAll=seq.slice(pos,pos+3).every(function(qi){ const ci=Object.keys(p.marks).find(function(k){return p.marks[k]===qi}); return ci!==undefined&&r.questions[qi]&&r.questions[qi].a===p.card[+ci]; }); const ri=Math.floor(sq/per); if(rd[ri]) rd[ri].bonus+=okAll?10:-5; } } }
   rd.forEach((o,ri)=>{ const pick=(p.boxPick||[])[ri]; const v=(pick!=null&&p.boxVals&&p.boxVals[ri])?p.boxVals[ri][pick]:0; o.box=v*((ri===n-1)?(cfg.lastMult||1):1); o.score=o.correct*cp-o.wrong*wp+o.bonus+o.box; });
   return rd;
 }

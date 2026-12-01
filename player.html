@@ -348,6 +348,9 @@ function roundBreakdown(r,p){
     /* same rules as server.js: 🚀 Booster = correct counts double, wrong costs nothing; */
     if(p.boost&&p.boost[qi]) rd[ri].bonus+=ok?cp:wp;
   });
+  /* 🔥 Bonus Streak — same as server.js: start Q + next 2 asked; all correct +10, else -5; unfinished = 0 */
+  { const sq=p.ll&&p.ll.streak; if(sq!=null){ const seq=r.usedIdx||[], pos=seq.indexOf(sq);
+    if(pos>=0&&pos+3<=seq.length){ const okAll=seq.slice(pos,pos+3).every(function(qi){ const ci=Object.keys(p.marks).find(function(k){return p.marks[k]===qi}); return ci!==undefined&&r.questions[qi]&&r.questions[qi].a===p.card[+ci]; }); const ri=Math.floor(sq/per); if(rd[ri]) rd[ri].bonus+=okAll?10:-5; } } }
   rd.forEach((o,ri)=>{ const pick=(p.boxPick||[])[ri]; const v=(pick!=null&&p.boxVals&&p.boxVals[ri])?p.boxVals[ri][pick]:0; o.box=v*((ri===n-1)?(cfg.lastMult||1):1); o.score=o.correct*cp-o.wrong*wp+o.bonus+o.box; });
   return rd;
 }
@@ -907,7 +910,7 @@ function render0(){
     let cls='cell'+(LT[i]?' inline':'');
     if(r.status==='revealed') cls+=' '+cellState[i];
     else if(p.marks[i]!==undefined) cls+=' marked';
-    if(r.status==='question' && p.ll && p.ll.radar && p.ll.radar.qi===r.curIdx && p.ll.radar.cells.indexOf(i)>=0 && p.marks[i]===undefined) cls+=' rdr';
+    if(r.status==='question' && p.ll && p.ll.fifty && p.ll.fifty.qi===r.curIdx && p.ll.fifty.cells.indexOf(i)>=0 && p.marks[i]===undefined) cls+=' rdr';
     const badge=p.marks[i]!==undefined?`<span class="badge">Q${p.marks[i]+1}</span>`:'';
     const ltag=LT[i]?`<span class="ln">${LT[i].map(n=>'L'+n).join('·')}</span>`:'';
     body+=`<div class="${cls}" onclick="playerMark(${i})">${badge}${ltag}${esc(p.card[i])}</div>`;
@@ -1338,26 +1341,27 @@ setInterval(function(){ try{ var r=(typeof state!=='undefined')&&state.room; if(
 <style id="up-ll2">.llrow .llb{flex:1 1 22%;min-width:70px;font-size:.78rem;padding:9px 3px}.cell.rdr{box-shadow:0 0 0 3px #0ea5e9,0 0 14px #0ea5e9;border-color:#0ea5e9;animation:rdp 1.1s ease-in-out infinite}@keyframes rdp{50%{box-shadow:0 0 0 3px #38bdf8,0 0 4px #38bdf8}}</style>
 <style id="up-ll">.llrow{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap}.llb{flex:1 1 30%;min-width:96px;padding:10px 6px;border-radius:14px;border:2px solid #6D28D9;background:#fff;color:#3b2a00;font-weight:800;font-size:.86rem;line-height:1.25;cursor:pointer}.llb small{display:block;font-weight:600;opacity:.75;font-size:.72rem}.llb.on{background:linear-gradient(90deg,#16a34a,#0d9488);color:#fff;border-color:#16a34a}.llb[disabled]{opacity:.45;cursor:default;border-style:dashed}.llbn{margin:8px 0 0;padding:10px 14px;border-radius:14px;text-align:center;font-weight:700;background:rgba(22,163,74,.14);border:1px solid #16a34a}.llhint{margin:8px 0 0;padding:10px 14px;border-radius:14px;text-align:center;font-weight:900;font-size:1.1rem;background:#FFF3D6;border:2px solid #f5b82e;color:#5a3b00}.llst{text-align:center;margin:6px 0;padding:6px 8px;border-radius:12px;background:rgba(109,40,217,.1);font-weight:700;font-size:.82rem}</style>
 <script id="up-ll-js">
-/* 🔁 Second Try · 💡 Hint · 📍 Row Pointer · 📡 Radar — one use each per game */
-function llState(p){ return p.ll||{retry:null,hint:null,row:null,radar:null}; }
+/* 🔁 Second Try · 💡 Hint · ➗ 50-50 · 🔥 Bonus Streak — one use each per game */
+function llState(p){ return p.ll||{retry:null,hint:null,fifty:null,streak:null}; }
 function llNote(m){ try{ var o=document.getElementById('llnote'); if(o) o.remove(); var d=document.createElement('div'); d.id='llnote'; d.textContent=m; d.style.cssText='position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:2147483100;background:#1f2937;color:#fff;padding:10px 14px;border-radius:12px;font-weight:700;font-size:.85rem;max-width:90%;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.3)'; document.body.appendChild(d); setTimeout(function(){ try{d.remove();}catch(e){} },3800); }catch(e){} }
 function llGo(ev){ var r=state.room; if(!r||r.status!=='question'||r.paused) return; socket.emit(ev,{code:state.code,name:state.name},function(res){ if(res&&res.ok===false&&res.msg) llNote(res.msg); }); }
-function llRadar(){ llGo('player:radar'); }
-function llRow(){ llGo('player:row'); }
+function llFifty(){ llGo('player:fifty'); }
+function llStreak(){ llGo('player:streak'); }
 function llHint(){ llGo('player:hint'); }
 function llRetry(){ llGo('player:retry'); }
+function llStkInfo(r,L){ if(L.streak==null) return ''; var seq=r.usedIdx||[], pos=seq.indexOf(L.streak); if(pos<0) return ''; var done=Math.min(3,seq.length-pos); if(seq.length-pos>3) return '';
+  return '<div class="llhint">🔥 Bonus Streak ચાલુ ('+done+'/3 પ્રશ્ન)<br><small style="font-weight:600">આ + આગળના 2 પ્રશ્નના જવાબ બધા સાચા તો +10, એક પણ ખોટો/ખાલી તો −5</small></div>'; }
 function llRowHTML(r,p){ if(r.llOff) return ''; var L=llState(p), q=r.curIdx, marked=Object.values(p.marks).indexOf(q)>=0;
-  var rUsed=L.retry!=null, hUsed=!!L.hint, pUsed=!!L.row, dUsed=!!L.radar;
+  var rUsed=L.retry!=null, hUsed=!!L.hint, fUsed=!!L.fifty, sUsed=L.streak!=null, sLow=(r.questions.length-(r.usedIdx||[]).length)<2;
   return '<div class="llrow">'+
    '<button class="llb" '+((rUsed||!marked)?'disabled ':'')+'onclick="llRetry()">🔁 Second Try<small>'+(rUsed?'વપરાયું':(marked?'જવાબ ફરી બદલો':'પહેલા જવાબ આપો'))+'</small></button>'+
    '<button class="llb'+(hUsed?' on':'')+'" '+(hUsed?'disabled ':'')+'onclick="llHint()">💡 Hint<small>'+(hUsed?'વપરાયું':'પહેલો અક્ષર')+'</small></button>'+
-   '<button class="llb'+(pUsed?' on':'')+'" '+(pUsed?'disabled ':'')+'onclick="llRow()">📍 Row Pointer<small>'+(pUsed?'વપરાયું':'કઈ Row માં જવાબ')+'</small></button>'+
-   '<button class="llb'+(dUsed?' on':'')+'" '+(dUsed?'disabled ':'')+'onclick="llRadar()">📡 Radar<small>'+(dUsed?'વપરાયું':'3 ખાનામાં જવાબ')+'</small></button></div>'+
+   '<button class="llb'+(fUsed?' on':'')+'" '+(fUsed?'disabled ':'')+'onclick="llFifty()">➗ 50-50<small>'+(fUsed?'વપરાયું':'2 ખાનામાં જવાબ')+'</small></button>'+
+   '<button class="llb'+(sUsed?' on':'')+'" '+((sUsed||sLow)?'disabled ':'')+'onclick="llStreak()">🔥 Bonus Streak<small>'+(sUsed?'વપરાયું':(sLow?'પ્રશ્નો ઓછા':'+10 / −5'))+'</small></button></div>'+
    ((L.hint&&L.hint.qi===q)?'<div class="llhint">💡 '+esc(L.hint.t)+'</div>':'')+
-   ((L.row&&L.row.qi===q)?'<div class="llhint">📍 '+esc(L.row.t)+'</div>':'')+
-   ((L.radar&&L.radar.qi===q)?'<div class="llhint">'+esc(L.radar.t)+'</div>':''); }
+   ((L.fifty&&L.fifty.qi===q)?'<div class="llhint">'+esc(L.fifty.t)+'</div>':'')+llStkInfo(r,L); }
 function llStatusHTML(r,p){ if(r.llOff) return ''; var L=llState(p);
-  return '<div class="llst">🎒 Life Lines: 🔁 '+(L.retry!=null?'વપરાયું':'બાકી')+' · 💡 '+(L.hint?'વપરાયું':'બાકી')+' · 📍 '+(L.row?'વપરાયું':'બાકી')+' · 📡 '+(L.radar?'વપરાયું':'બાકી')+'</div>'; }
+  return '<div class="llst">🎒 Life Lines: 🔁 '+(L.retry!=null?'વપરાયું':'બાકી')+' · 💡 '+(L.hint?'વપરાયું':'બાકી')+' · ➗ '+(L.fifty?'વપરાયું':'બાકી')+' · 🔥 '+(L.streak!=null?'વપરાયું':'બાકી')+'</div>'; }
 </script>
 </body>
 </html>

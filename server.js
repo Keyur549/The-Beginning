@@ -159,6 +159,7 @@ function hintOf(a){
   g=g.filter(x=>x.trim()); const w=s.split(/\s+/).filter(Boolean).length;
   return 'પહેલો અક્ષર: «'+(g[0]||'?')+'»'+(w>1?' · '+w+' શબ્દ':'');
 }
+const STREAK_LEN=3, STREAK_WIN=10, STREAK_LOSE=-5;
 function roundBreakdown(room, p){
   const P = CFG.perRound, n = CFG.rounds;
   const rd = Array.from({length:n}, ()=>({correct:0,wrong:0,box:0,bonus:0,score:0}));
@@ -168,6 +169,9 @@ function roundBreakdown(room, p){
     // 🚀 Comeback Booster question: a correct answer counts DOUBLE, a wrong answer costs nothing
     if (p.boost && p.boost[qi]) rd[ri].bonus += _ok ? CFG.correctPts : CFG.wrongPts;
   });
+  { const sq=p.ll&&p.ll.streak; if (sq!=null){ const seq=room.usedIdx||[], pos=seq.indexOf(sq);
+      if (pos>=0 && pos+STREAK_LEN<=seq.length){ const okAll=seq.slice(pos,pos+STREAK_LEN).every(qi=>{ const ci=Object.keys(p.marks).find(k=>p.marks[k]===qi); return ci!==undefined && room.questions[qi] && room.questions[qi].a===p.card[+ci]; });
+        const ri=Math.floor(sq/P); if(rd[ri]) rd[ri].bonus += okAll?STREAK_WIN:STREAK_LOSE; } } }
   rd.forEach((o,ri)=>{
     const pick = (p.boxPick||[])[ri];
     const v = (pick!=null && p.boxVals && p.boxVals[ri]) ? p.boxVals[ri][pick] : 0;
@@ -478,7 +482,7 @@ io.on('connection', (socket) => {
     r.usedIdx = r.usedIdx.filter(i=>i!==idx);
     for (const p of Object.values(r.players)){
       for (const ci of Object.keys(p.marks)) if (p.marks[ci]===idx) delete p.marks[ci];
-      if (p.ll){ if(p.ll.row&&p.ll.row.qi===idx) p.ll.row=null; if(p.ll.radar&&p.ll.radar.qi===idx) p.ll.radar=null; if(p.ll.retry===idx) p.ll.retry=null; if(p.ll.hint&&p.ll.hint.qi===idx) p.ll.hint=null; }
+      if (p.ll){ if(p.ll.fifty&&p.ll.fifty.qi===idx) p.ll.fifty=null; if(p.ll.streak===idx) p.ll.streak=null; if(p.ll.retry===idx) p.ll.retry=null; if(p.ll.hint&&p.ll.hint.qi===idx) p.ll.hint=null; }
     }
     r.status='active'; r.curIdx=null; r.timerEnd=null; r.paused=false; r.pausedMs=null;
     cb && cb({ok:true});
@@ -713,25 +717,27 @@ io.on('connection', (socket) => {
   });
 
 
-  // ---------- 🔁 Second Try · 💡 Hint · 📍 Row Pointer · 📡 Radar  (each player may use each ONCE per game) ----------
-  function llGet(code,name){ const r=rooms[code]; if(!r||r.status!=='question'||r.paused||r.llOff) return null; const p=r.players[name]; if(!p) return null; if(!p.ll) p.ll={retry:null,hint:null,row:null,radar:null}; return {r,p}; }
-  // 📡 Radar: highlights 3 cells of the player's own card; the answer of the current question is one of them (the other 2 are random still-empty cells). Only the player himself receives it.
-  socket.on('player:radar', ({code,name}, cb) => {
+  // ---------- 🔁 Second Try · 💡 Hint · ➗ 50-50 · 🔥 Bonus Streak  (each player may use each ONCE per game) ----------
+  function llGet(code,name){ const r=rooms[code]; if(!r||r.status!=='question'||r.paused||r.llOff) return null; const p=r.players[name]; if(!p) return null; if(!p.ll) p.ll={retry:null,hint:null,fifty:null,streak:null}; return {r,p}; }
+  // ➗ 50-50: highlights 2 cells of the player's own card; the answer of the current question is one of them (the other is a random still-empty cell). Only the player himself receives it.
+  socket.on('player:fifty', ({code,name}, cb) => {
     seen(code,name); const g=llGet(code,name); if(!g) return;
-    if (g.p.ll.radar) return; const q=g.r.questions[g.r.curIdx]; if(!q) return;
+    if (g.p.ll.fifty) return; const q=g.r.questions[g.r.curIdx]; if(!q) return;
     const ci=g.p.card.indexOf(q.a);
     if (ci<0) return cb&&cb({ok:false,msg:'આ પ્રશ્નનો જવાબ તમારા Card માં નથી — Life Line વપરાઈ નથી.'});   // answer not on this card: the Life Line is NOT used up
     const pool=[]; for(let i=0;i<25;i++) if(i!==ci && g.p.marks[i]===undefined) pool.push(i);
-    for(let i=pool.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [pool[i],pool[j]]=[pool[j],pool[i]]; }
-    g.p.ll.radar={qi:g.r.curIdx, cells:[ci,...pool.slice(0,2)].sort((a,b)=>a-b), t:'📡 આ 3 ખાનામાંથી એકમાં જવાબ છે'}; touch(socket,code,name); cb&&cb({ok:true});
+    if(!pool.length) return cb&&cb({ok:false,msg:'50-50 માટે ખાલી ખાનું બચ્યું નથી.'});
+    const other=pool[Math.floor(Math.random()*pool.length)];
+    g.p.ll.fifty={qi:g.r.curIdx, cells:[ci,other].sort((a,b)=>a-b), t:'➗ 50-50: આ 2 ખાનામાંથી એકમાં જવાબ છે'}; touch(socket,code,name); cb&&cb({ok:true});
   });
-  // 📍 Row Pointer: tells in which ROW (1-5) of the player's own card the answer of the current question is (or that it is not on the card). Only the player himself receives it.
-  socket.on('player:row', ({code,name}, cb) => {
+  // 🔥 Bonus Streak (same rule as The Epilogue): once per game. It covers the question it is started on + the next 2 asked questions.
+  // All 3 answers correct => +10, any wrong / empty => -5. Not finished (fewer than 3 asked) => no points. Needs the answer of the current question on the player's card.
+  socket.on('player:streak', ({code,name}, cb) => {
     seen(code,name); const g=llGet(code,name); if(!g) return;
-    if (g.p.ll.row) return; const q=g.r.questions[g.r.curIdx]; if(!q) return;
-    const ci=g.p.card.indexOf(q.a);
-    if (ci<0) return cb&&cb({ok:false,msg:'આ પ્રશ્નનો જવાબ તમારા Card માં નથી — Life Line વપરાઈ નથી.'});   // answer not on this card: the Life Line is NOT used up
-    g.p.ll.row={qi:g.r.curIdx, t:'જવાબ Row '+(Math.floor(ci/5)+1)+' માં છે'}; touch(socket,code,name); cb&&cb({ok:true});
+    if (g.p.ll.streak!=null) return; const q=g.r.questions[g.r.curIdx]; if(!q) return;
+    if (!g.p.card.includes(q.a)) return cb&&cb({ok:false,msg:'આ પ્રશ્નનો જવાબ તમારા Card માં નથી — Life Line વપરાઈ નથી.'});   // answer not on this card: the Life Line is NOT used up
+    if (g.r.questions.length-(g.r.usedIdx||[]).length < STREAK_LEN-1) return cb&&cb({ok:false,msg:'Bonus Streak માટે હવે પૂરતા પ્રશ્નો બાકી નથી.'});
+    g.p.ll.streak=g.r.curIdx; touch(socket,code,name); cb&&cb({ok:true});
   });
   socket.on('player:retry', ({code,name}, cb) => {
     seen(code,name); const g=llGet(code,name); if(!g) return;
