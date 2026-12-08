@@ -31,5 +31,11 @@
     4,
     4
   ],
-  "_theme_help": "theme = game na default colours (optional). Example: {\"id\":\"navy\",\"p\":\"#1F3A7A\",\"s\":\"#D4A437\",\"bg\":\"#F6EEDA\"}. Host lobby ma '🎨 Game ના Colours' thi pan badli shakay."
+  "_theme_help": "theme = game na default colours (optional). Example: {\"id\":\"navy\",\"p\":\"#1F3A7A\",\"s\":\"#D4A437\",\"bg\":\"#F6EEDA\"}. Host lobby ma '🎨 Game ના Colours' thi pan badli shakay.",
+  "theme": {
+    "id": "sapphire",
+    "p": "#1D4ED8",
+    "s": "#F59E0B",
+    "bg": "#EAF2FF"
+  }
 }
