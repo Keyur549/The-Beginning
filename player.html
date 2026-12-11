@@ -907,7 +907,7 @@ function render0(){
     const _need=[['line1',1],['line2',2],['line3',3],['line4',4],['line5',5],['full',5]];
     const _open=_need.filter(([k,n])=>{ const c=p.claims&&p.claims[k]; const en=k==='full'?_ln>=5:_ln>=n; const more=c&&Object.keys(p.marks).length>c.marks; return en&&(!c||more); });
     try{ window.__lastLn=_ln; }catch(e){}
-    if(_ln>=1) LNB=`<div class="card lnban"><div style="font-size:1.15rem;font-weight:800">🎉 તમારી <b>${_ln} Line</b> બની ગઈ છે!</div>${_open.length?`<button class="btn" style="margin-top:8px" onclick="var e=document.getElementById('clm');e&&e.scrollIntoView({behavior:'smooth',block:'center'})">👇 હવે Claim કરો</button>`:`<div class="muted" style="margin-top:4px">✔ Claim થઈ ગયું</div>`}<div class="muted" style="margin-top:4px">તમારી Line સાચી છે કે ખોટી એ છેલ્લે Result માં ખબર પડશે.</div></div>`;
+    // 'તમારી N Line બની ગઈ છે' banner removed (it pushed the card down). Claim buttons below the card stay.
   }
   body+=LNB;
   body+=`<div class="card"><div class="grid">`;
